@@ -7,9 +7,8 @@
 # Conserva <Root>\server\.env y el venv entre actualizaciones.
 # No toca photos\, db\ ni backups\.
 #
-# No necesita admin. Si el server ya está corriendo como tarea programada,
-# reinícialo después (como admin):
-#   Stop-ScheduledTask "OffCloud Server"; Start-ScheduledTask "OffCloud Server"
+# No necesita admin. Si el server está abierto, ciérralo antes (Ctrl+C en su
+# ventana) y vuelve a lanzar <Root>\server\start_server.bat después.
 
 param(
     [Parameter(Mandatory = $true)][string]$Version,
@@ -36,9 +35,6 @@ git -C $repo archive --format=tar -o $tar "${Version}:host"
 if ($LASTEXITCODE -ne 0) { throw "git archive falló" }
 tar -xf $tar -C $server
 Remove-Item $tar
-# start_server.bat es para desarrollo: en producción el server lo arranca la
-# tarea programada (deploy\run_server.bat). Si se lanzan los dos, chocan.
-Remove-Item (Join-Path $server "start_server.bat") -ErrorAction SilentlyContinue
 Set-Content -Path (Join-Path $server "VERSION") -Value $Version -Encoding ascii
 
 # venv propio del server.

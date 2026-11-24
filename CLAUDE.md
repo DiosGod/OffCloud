@@ -43,11 +43,10 @@ host/
   .gitignore
   README.md
   requirements.txt            # fastapi, uvicorn, python-multipart, pydantic-settings, sqlalchemy, bcrypt
-  start_server.bat            # desarrollo: doble click; usa `python -m uvicorn` (ver Device Guard más abajo)
+  start_server.bat            # arranque a mano, en desarrollo y en producción: doble click; usa `python -m uvicorn` (ver Device Guard más abajo)
   deploy/
-    deploy.ps1                # instala/actualiza una versión (tag) en D:\OffCloud\server
-    run_server.bat            # arranque de producción (lo lanza la tarea programada), log a logs\server.log
-    install_tasks.ps1         # registra las tareas "OffCloud Server" y "OffCloud Backup DB" (como admin)
+    deploy.ps1                # instala/actualiza una versión (tag) en D:\OffCloud\server (incluye start_server.bat)
+    install_tasks.ps1         # registra la tarea "OffCloud Backup DB" (como admin) y borra la antigua "OffCloud Server"
     backup_db.py              # copia coherente de app.db, conserva las 30 últimas
   app/
     __init__.py
@@ -103,11 +102,10 @@ D:\OffCloud\
 ```
 
 - Se despliega con `host/deploy/deploy.ps1 -Version vX.Y.Z` (exporta `host/` de ese tag con `git archive`, conserva `.env` y venv). Nunca se ejecuta el server de producción desde `C:\Projects`.
-- Arranque: tarea programada **"OffCloud Server"** como SYSTEM al encender Windows (sin iniciar sesión), `deploy/run_server.bat`, reintento cada minuto si se cae. Backup: tarea **"OffCloud Backup DB"** a las 04:00 con `deploy/backup_db.py` (API de backup de SQLite). Las registra `deploy/install_tasks.ps1`, que hay que ejecutar **como administrador** (la consola de Claude Code en la torre no lo es). Reiniciar el server también requiere admin.
+- **Arranque a mano (decisión del usuario, 2026-11-24, v0.1.3)**: doble clic en `D:\OffCloud\server\start_server.bat`; el server corre en esa ventana. **No hay arranque automático**: se quitó la tarea "OffCloud Server" que había en v0.1.0-v0.1.2 (y `deploy/run_server.bat`). No volver a ponerlo sin que lo pida. Backup: tarea **"OffCloud Backup DB"** a las 04:00 con `deploy/backup_db.py` (API de backup de SQLite), que registra `deploy/install_tasks.ps1` **como administrador** (la consola de Claude Code en la torre no lo es); ese script también borra la tarea antigua del server si existe.
 - La contraseña del admin inicial se generó al azar y está en `D:\OffCloud\server\.env` (`INITIAL_ADMIN_PASSWORD`); no se escribe en el chat.
 - La BD de producción empezó vacía el 2026-11-24 (la de pruebas del 2026-11-14 ya no estaba). Usuarios creados ese día: `admin` y `dsousa` (los dos admin).
-- `deploy.ps1` borra `start_server.bat` de `server\`: el 2026-11-24 el usuario arrancó producción con ese script (doble clic) en vez de con la tarea programada.
-- **D: es un disco USB externo** (WD My Passport 25E1, 931 GB); C: es el NVMe interno. **v0.1.2 (2026-11-24)**: la tarea "OffCloud Server" se dispara al arrancar Windows y se repite cada 5 min sin fin (`MultipleInstances IgnoreNew`), porque "reiniciar si falla" del Programador de tareas no salta cuando el programa termina con error. Un vigilante en el server (hilo, cada 30 s) comprueba la carpeta de fotos y la BD; tras 2 fallos seguidos hace `os._exit(3)`, y `/health` responde 503 con el motivo. Probado renombrando la carpeta de datos de un server de prueba: 503 y el proceso terminó a los ~60 s. Sin el disco al encender no arranca nada (el código también está en D:) y nunca se escribe en C:. Reiniciar el server = volver a ejecutar `install_tasks.ps1` como admin (cierra también el python hijo, que `Stop-ScheduledTask` deja vivo).
+- **D: es un disco USB externo** (WD My Passport 25E1, 931 GB); C: es el NVMe interno. **v0.1.2 (2026-11-24)**: un vigilante en el server (hilo, cada 30 s) comprueba la carpeta de fotos y la BD; tras 2 fallos seguidos hace `os._exit(3)` (la ventana de `start_server.bat` queda abierta con el mensaje `[vigilante]`), y `/health` responde 503 con el motivo. Probado renombrando la carpeta de datos de un server de prueba: 503 y el proceso terminó a los ~60 s. Como el código también está en D:, sin el disco no se puede arrancar nada y nunca se escribe en C:. Nota de la v0.1.2 (ya retirada): "reiniciar si falla" del Programador de tareas no salta cuando el programa termina con error, y `Stop-ScheduledTask` cierra el `cmd` pero deja vivo el python hijo.
 - **v0.1.1 (2026-11-24)**: SQLite en modo **WAL** con `timeout` de 30 s (`database.py`). Antes, con el modo por defecto, el panel dio "database is locked" en lecturas mientras se creaba un usuario. Junto a `app.db` aparecen `app.db-wal` y `app.db-shm`: no copiar `app.db` a mano con el server en marcha (usar `backup_db.py`). Además se arregló un fallo de la subida: el temporal se llamaba `upload_{milisegundos}`, así que dos subidas a la vez podían escribir en el mismo archivo y guardar una foto con el contenido de otra; ahora es un uuid, y si la misma foto llega dos veces a la vez la segunda responde `already_exists` en vez de 500. Prueba de carga: 300 subidas concurrentes (con duplicados) + lecturas + logins, 0 errores, todos los archivos con el hash de su nombre.
 - Desde v0.1.0 los nombres de usuario se validan (1-32 caracteres `A-Za-z0-9._-`, sin `.`/`..`, sin nombres reservados de Windows, sin distinguir mayúsculas) y el `rmtree` al borrar un usuario solo actúa sobre una subcarpeta directa de `STORAGE_DIR`. Como la BD ya no está dentro de `STORAGE_DIR`, el riesgo del usuario `data` desapareció.
 
@@ -231,11 +229,10 @@ No son tests pero hacen falta para producción: **copia de seguridad de las foto
 - [x] Desplegado en `D:\OffCloud\server`; probado a mano en `127.0.0.1:8010`: health, login admin, `/admin`, carpeta, subida (la foto acabó en `D:\OffCloud\photos\admin\2020\05\`) y `backup_db.py` leyendo `DB_PATH` del `.env`. Datos de prueba borrados después.
 - [x] `install_tasks.ps1` como administrador (2026-11-24): tareas creadas y server en marcha; `http://offcloud:8000/health` responde. El script avisó "todavía no responde" porque solo espera 5 s y el primer arranque tardó algo más: no es un error.
 - [x] v0.1.2 en marcha (2026-11-24, 14:22): `install_tasks.ps1` reinició el server (PID nuevo, uno solo escuchando en el 8000) y `http://offcloud:8000/health` responde. La definición de la tarea (repetición cada 5 min) no se pudo leer sin admin.
-- [ ] Desconectar el USB con el server en marcha → en ~1 min la app dice "El server no responde" y `logs\server.log` muestra `[vigilante]`; al reconectarlo vuelve en ≤5 min sin hacer nada.
-- [ ] Reiniciar la torre **sin iniciar sesión** → el móvil ve "Server en línea" (comprueba la tarea como SYSTEM y Tailscale unattended).
+- [ ] v0.1.3: `install_tasks.ps1` como admin quita la tarea "OffCloud Server" (al final solo aparece "OffCloud Backup DB") y `start_server.bat` arranca el server a mano.
+- [ ] Desconectar el USB con el server en marcha → en ~1 min la app dice "El server no responde" y la ventana del server muestra `[vigilante]` y se para.
 - [ ] Al día siguiente hay un `app-*.db` en `D:\OffCloud\backups` y una línea "backup OK" en `logs\backup.log`.
 - [ ] Panel admin: crear un usuario con un nombre no válido (p. ej. `a/b`) muestra el error.
-- [ ] Matar el proceso de python del server → la tarea lo vuelve a arrancar en un minuto o menos.
 
 **Server automático en el login (2026-11-14)** — requiere renombrar antes el PC a `offcloud` en Tailscale
 - [x] Desde el PC: `http://offcloud:8000/health` responde (comprueba MagicDNS). Verificado 2026-11-14 en la torre.

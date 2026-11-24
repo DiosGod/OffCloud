@@ -36,48 +36,46 @@ powershell -ExecutionPolicy Bypass -File host\deploy\deploy.ps1 -Version v0.2.0
 ```
 
 `deploy.ps1` reemplaza `server\app` y `server\deploy`, conserva `.env` y el
-venv, e instala `requirements.txt`. No toca fotos, BD ni backups. Después hay
-que reiniciar el server volviendo a ejecutar `install_tasks.ps1` como
-administrador (ver abajo). Solo `Stop-ScheduledTask` no basta: cierra el `cmd`
-pero puede dejar vivo el `python` con el código viejo.
+venv, e instala `requirements.txt`. No toca fotos, BD ni backups. Cierra el
+server antes (Ctrl+C en su ventana) y vuelve a abrirlo después.
 
-### Arranque automático y backups (una sola vez, como administrador)
+### Arrancar el server
+
+**A mano**: doble clic en `D:\OffCloud\server\start_server.bat`. El server
+corre en esa ventana; al cerrarla se para. No arranca solo al encender el PC
+(se quitó el arranque automático el 2026-11-24, en v0.1.3).
+
+**El disco D: es un USB externo** (WD My Passport). Si se desconecta con el
+server en marcha, `/health` responde 503 con el motivo (la app muestra "El
+server no responde") y un vigilante interno para el server tras dos
+comprobaciones fallidas (unos 30-60 s); la ventana queda abierta con el
+mensaje `[vigilante]`. Al volver a conectar el disco hay que lanzar otra vez
+`start_server.bat`. Si Windows le diera otra letra, devolverle la D: en
+Administración de discos.
+
+### Backup diario de la BD (una sola vez, como administrador)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\OffCloud\server\deploy\install_tasks.ps1
 ```
 
-Registra dos tareas programadas que corren como SYSTEM (sin iniciar sesión):
+Registra la tarea **OffCloud Backup DB** (como SYSTEM): cada día a las 04:00,
+o al encender si el PC estaba apagado, copia `app.db` a `backups\` con
+`deploy\backup_db.py` (copia coherente aunque el server esté escribiendo) y
+conserva las 30 últimas. **Solo la BD**: las fotos no tienen copia fuera de D:.
+Si existe la tarea antigua **OffCloud Server** (arranque automático de
+v0.1.0-v0.1.2), el script para ese server y la borra.
 
-- **OffCloud Server**: al encender Windows lanza `deploy\run_server.bat`
-  (uvicorn en `0.0.0.0:8000`, log en `logs\server.log`) y, desde ahí, lo
-  vuelve a intentar cada 5 minutos si no está corriendo.
-
-**El disco D: es un USB externo** (WD My Passport). Qué pasa si no está:
-
-- Al encender sin el disco: el código también está en D:, así que no arranca
-  nada y no se escribe nada en C:. En cuanto se conecta, la tarea lo arranca en
-  5 minutos como mucho.
-- Si se desconecta con el server en marcha: `/health` responde 503 con el
-  motivo (la app muestra "El server no responde"), y un vigilante interno para
-  el server tras dos comprobaciones fallidas (unos 30-60 s). Al volver el
-  disco, la tarea lo arranca de nuevo.
-- Si al volver a conectarlo Windows le diera otra letra, no arrancaría: hay
-  que devolverle la D: en Administración de discos.
-- **OffCloud Backup DB**: cada día a las 04:00 copia `app.db` a `backups\`
-  con `deploy\backup_db.py` (copia coherente aunque el server esté escribiendo).
-  **Solo la BD**: las fotos no tienen copia fuera de D:.
-
-Requisitos de la torre: Tailscale en modo *unattended* (para que siga
-conectado sin sesión iniciada), suspensión desactivada con corriente alterna,
-y la regla de firewall `OffCloud Server` (TCP 8000 solo desde `100.64.0.0/10`).
+Requisitos de la torre: Tailscale conectado, suspensión desactivada con
+corriente alterna, y la regla de firewall `OffCloud Server` (TCP 8000 solo
+desde `100.64.0.0/10`).
 
 ### Restaurar la BD desde un backup
 
 La BD va en modo WAL (desde v0.1.1): junto a `app.db` hay `app.db-wal` y
 `app.db-shm`, que forman parte de ella mientras el server corre. Para
-restaurar: parar la tarea, borrar `app.db`, `app.db-wal` y `app.db-shm`,
-copiar el backup como `db\app.db` y volver a arrancarla. Nunca copiar `app.db`
+restaurar: cerrar el server, borrar `app.db`, `app.db-wal` y `app.db-shm`,
+copiar el backup como `db\app.db` y volver a arrancarlo. Nunca copiar `app.db`
 a mano con el server en marcha: usar `deploy\backup_db.py`.
 
 ## Desarrollo

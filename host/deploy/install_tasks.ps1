@@ -1,14 +1,14 @@
-﻿# Registra las tareas programadas del server de producción y (re)arranca el
-# server. EJECUTAR COMO ADMINISTRADOR. Volver a ejecutarlo reemplaza las tareas
-# y reinicia el server: es lo que hay que hacer después de cada deploy.ps1.
+﻿﻿# Registra la tarea programada del backup diario de la BD. EJECUTAR COMO
+# ADMINISTRADOR (volver a ejecutarlo la reemplaza):
 #
 #   powershell -ExecutionPolicy Bypass -File D:\OffCloud\server\deploy\install_tasks.ps1
 #
-# - "OffCloud Server": arranca el server al encender Windows, como SYSTEM (sin
-#   iniciar sesión y sin ventana), y lo vuelve a intentar cada 5 minutos si no
-#   está corriendo (p. ej. el disco USB no estaba conectado).
 # - "OffCloud Backup DB": copia app.db a <Root>\backups cada día a las 04:00
-#   (si el PC estaba apagado, al encenderlo).
+#   (si el PC estaba apagado, al encenderlo). Corre como SYSTEM.
+#
+# El server NO arranca solo: se lanza a mano con D:\OffCloud\server\start_server.bat
+# (decisión del 2026-11-24). Si queda la tarea "OffCloud Server" de versiones
+# anteriores (v0.1.0-v0.1.2), este script para ese server y la borra.
 
 param([string]$Root = "D:\OffCloud")
 $ErrorActionPreference = "Stop"
@@ -19,38 +19,20 @@ if (-not $isAdmin) { throw "Ejecuta este script en un PowerShell abierto como ad
 
 $server = Join-Path $Root "server"
 
-# Si ya estaba corriendo, pararlo (también sirve para reiniciar tras desplegar
-# una versión nueva). Parar la tarea solo cierra el cmd: el python de uvicorn
-# puede quedar vivo con el código viejo y el puerto ocupado, así que se cierra
-# aparte.
-Stop-ScheduledTask -TaskName "OffCloud Server" -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-    Where-Object { $_.CommandLine -match 'uvicorn app\.main:app' -and $_.CommandLine -match '--port 8000' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 2
-
-$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-
-# --- Server ---
-$action = New-ScheduledTaskAction -Execute "cmd.exe" `
-    -Argument "/c `"$server\deploy\run_server.bat`"" -WorkingDirectory $server
-# Al arrancar Windows y, desde ahí, cada 5 minutos sin fin. Si el server ya
-# está corriendo no pasa nada (IgnoreNew). Si no (el disco USB no estaba al
-# encender, se desconectó y el vigilante paró el server, o se cayó), se vuelve
-# a lanzar. "Reiniciar si falla" no basta: no salta cuando el programa termina
-# con error.
-$trigger = New-ScheduledTaskTrigger -AtStartup
-$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) `
-    -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-    -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "OffCloud Server" -Force -Action $action -Trigger $trigger `
-    -Settings $settings -Principal $principal `
-    -Description "Server de OffCloud (uvicorn en el puerto 8000). Log en $Root\logs\server.log" | Out-Null
+# --- Quitar el arranque automático antiguo ---
+if (Get-ScheduledTask -TaskName "OffCloud Server" -ErrorAction SilentlyContinue) {
+    # Parar la tarea solo cierra el cmd: el python de uvicorn que lanzó (como
+    # SYSTEM) sigue vivo, así que se cierra aparte.
+    Stop-ScheduledTask -TaskName "OffCloud Server" -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+        Where-Object { $_.CommandLine -match 'uvicorn app\.main:app' -and $_.CommandLine -match '--port 8000' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Unregister-ScheduledTask -TaskName "OffCloud Server" -Confirm:$false
+    Write-Host "Quitado el arranque automático (tarea 'OffCloud Server') y parado ese server."
+}
 
 # --- Backup diario de la BD ---
+$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $action = New-ScheduledTaskAction -Execute "cmd.exe" `
     -Argument "/c `"`"$server\venv\Scripts\python.exe`" `"$server\deploy\backup_db.py`" `"$Root\backups`" >> `"$Root\logs\backup.log`" 2>&1`"" `
     -WorkingDirectory $server
@@ -61,16 +43,5 @@ Register-ScheduledTask -TaskName "OffCloud Backup DB" -Force -Action $action -Tr
     -Settings $settings -Principal $principal `
     -Description "Copia diaria de app.db a $Root\backups (conserva 30)" | Out-Null
 
-Start-ScheduledTask -TaskName "OffCloud Server"
 Get-ScheduledTask -TaskName "OffCloud*" | Select-Object TaskName, State | Format-Table
-# El primer arranque puede tardar unos segundos: se reintenta durante 30 s.
-$ok = $false
-for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
-    Start-Sleep -Seconds 2
-    try {
-        $r = Invoke-RestMethod -Uri "http://localhost:8000/health" -TimeoutSec 5
-        Write-Host "Server en línea: $($r.status)"
-        $ok = $true
-    } catch {}
-}
-if (-not $ok) { Write-Warning "El server no responde tras 30 s; revisa $Root\logs\server.log" }
+Write-Host "Para arrancar el server: doble clic en $server\start_server.bat"

@@ -92,8 +92,8 @@ def bootstrap_admin() -> None:
 #
 # En la torre, fotos y BD están en un disco USB externo. Si se desconecta con
 # el server en marcha, el proceso sigue vivo pero todo falla. El vigilante lo
-# detecta y termina el proceso; la tarea programada lo vuelve a lanzar cada
-# pocos minutos, y solo arranca cuando el disco vuelve a estar.
+# detecta y termina el proceso, y la ventana de start_server.bat queda abierta
+# con el motivo. Hay que volver a lanzarlo cuando el disco vuelva a estar.
 
 WATCHDOG_INTERVAL_S = 30
 WATCHDOG_FAILURES_TO_EXIT = 2
